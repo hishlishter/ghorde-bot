@@ -31,6 +31,17 @@ test('newyear-countdown: prepareCountdownTemplate находит метку Disc
   assert.equal(rendered2, '**До Нового года осталось:** 1 мин 05 сек\n\nтекст');
 });
 
+test('newyear-countdown: узнаёт уже отформатированный числовой остаток после перезапуска', () => {
+  const edited = '## Заголовок\n\n**До Нового года осталось:** 20 ч 59 мин 42 сек\n\nдалее';
+  const prepared = prepareCountdownTemplate(edited);
+  assert.equal(prepared.ok, true);
+  assert.ok(!prepared.template.includes('20 ч'));
+  assert.equal(
+    renderCountdown(prepared.template, 3600000),
+    '## Заголовок\n\n**До Нового года осталось:** 1 ч 00 мин 00 сек\n\nдалее',
+  );
+});
+
 test('newyear-countdown: prepareCountdownTemplate без метки не падает', () => {
   const prepared = prepareCountdownTemplate('## С Новым годом!');
   assert.equal(prepared.ok, false);

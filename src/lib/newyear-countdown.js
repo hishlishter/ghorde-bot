@@ -51,17 +51,28 @@ export function formatRemaining(remainingMs) {
   return `${seconds} сек`;
 }
 
+const COUNTDOWN_LABEL = '**До Нового года осталось:**';
+const COUNTDOWN_LINE_RE = /(\*\*До Нового года осталось:\*\*[ \t]*)([^\n]*)/;
+
 /**
- * Заменяет Discord-метку `<t:epoch:R>` на внутренний токен, чтобы можно было
- * пересчитывать текст на каждом тике, не теряя шаблон.
+ * Заменяет Discord-метку `<t:epoch:R>` (или уже отформатированный числовой остаток
+ * после той же подписи) на внутренний токен, чтобы можно было пересчитывать
+ * текст на каждом тике, не теряя шаблон. Так перезапуск бота посреди отсчёта
+ * не ломает таймер.
  * @param {string} text
  * @param {number} [epoch]
  */
 export function prepareCountdownTemplate(text, epoch = NEW_YEAR_EPOCH) {
   const raw = typeof text === 'string' ? text : '';
   const discordTag = `<t:${epoch}:R>`;
-  if (!raw.includes(discordTag)) return { ok: false, template: raw };
-  return { ok: true, template: raw.split(discordTag).join(COUNTDOWN_TOKEN) };
+  if (raw.includes(discordTag)) return { ok: true, template: raw.split(discordTag).join(COUNTDOWN_TOKEN) };
+  if (raw.includes(COUNTDOWN_LABEL) && COUNTDOWN_LINE_RE.test(raw)) {
+    return {
+      ok: true,
+      template: raw.replace(COUNTDOWN_LINE_RE, (_m, label) => `${label}${COUNTDOWN_TOKEN}`),
+    };
+  }
+  return { ok: false, template: raw };
 }
 
 /**
