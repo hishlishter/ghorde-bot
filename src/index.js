@@ -168,6 +168,7 @@ import { startRchdResetScheduler } from './lib/rchd-reset.js';
 import { startRchdRosterCleanupScheduler } from './lib/rchd-roster-cleanup.js';
 import { startRchdRosterLockScheduler } from './lib/rchd-roster-lock.js';
 import { startRchdReminderScheduler } from './lib/rchd-reminder.js';
+import { startNewYearCountdown } from './lib/newyear-countdown.js';
 import { syncRchdRosterHonorRoles } from './lib/rchd-roster-honor-sync.js';
 import { startMemberCacheScheduler } from './lib/member-cache.js';
 import {
@@ -1003,6 +1004,7 @@ async function main() {
     startRchdRosterLockScheduler(readyClient, config, rchdStore, rchdRosterStore, logger);
     startRchdReminderScheduler(readyClient, config, rchdStore, rchdRosterStore, logger);
     startMemberCacheScheduler(readyClient, config, logger);
+    startNewYearCountdown(readyClient, logger);
     void reconcileRecentGuestRoles(readyClient, config, logger).catch((error) => {
       logger.warn({ err: error }, 'Не удалось проверить недавних участников без гостевой роли');
     });
