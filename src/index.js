@@ -169,6 +169,7 @@ import { startRchdRosterCleanupScheduler } from './lib/rchd-roster-cleanup.js';
 import { startRchdRosterLockScheduler } from './lib/rchd-roster-lock.js';
 import { startRchdReminderScheduler } from './lib/rchd-reminder.js';
 import { startNewYearCountdown } from './lib/newyear-countdown.js';
+import { interactionTimingMeta } from './lib/interaction-timing.js';
 import { syncRchdRosterHonorRoles } from './lib/rchd-roster-honor-sync.js';
 import { startMemberCacheScheduler } from './lib/member-cache.js';
 import {
@@ -1020,9 +1021,14 @@ async function main() {
   });
 
   client.on(Events.InteractionCreate, (interaction) => {
-    routeInteraction(interaction, ctx).catch((error) =>
-      reportInteractionFailure(error, interaction, logger),
-    );
+    const startedAt = performance.now();
+    routeInteraction(interaction, ctx)
+      .catch((error) => reportInteractionFailure(error, interaction, logger))
+      .finally(() => {
+        const meta = interactionTimingMeta(interaction, performance.now() - startedAt);
+        if (meta.slow) logger.warn(meta, 'Interaction timing');
+        else logger.info(meta, 'Interaction timing');
+      });
   });
 
   client.on(Events.MessageCreate, (message) => {
