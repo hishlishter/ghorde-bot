@@ -1,5 +1,5 @@
 /**
- * Новогодний обратный отсчёт в V2-сообщении #объявления.
+ * Новогодний обратный отсчёт в V2-сообщении канала «🎄｜2027-🎉».
  *
  * Пока до Нового года (00:00 МСК 1 января 2027) остаётся время, бот раз в 5 секунд
  * пересчитывает остаток и редактирует первый текстовый блок сообщения:
@@ -11,8 +11,8 @@
  */
 import { Routes } from 'discord.js';
 
-export const COUNTDOWN_CHANNEL_ID = '1577817694378401892';
-export const COUNTDOWN_MESSAGE_ID = '1587783307884765314';
+export const COUNTDOWN_CHANNEL_ID = '1587987052530508007';
+export const COUNTDOWN_MESSAGE_ID = '1587988000355393809';
 export const NEW_YEAR_AT = Date.parse('2027-01-01T00:00:00+03:00');
 export const NEW_YEAR_EPOCH = Math.floor(NEW_YEAR_AT / 1000);
 export const UPDATE_INTERVAL_MS = 5000;
