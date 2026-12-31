@@ -19,16 +19,12 @@ export const UPDATE_INTERVAL_MS = 5000;
 export const COUNTDOWN_TOKEN = '{{countdown}}';
 export const ERROR_LOG_THROTTLE_MS = 60_000;
 
+export const NEW_YEAR_GREETING_TITLE = 'С Новым годом, товарищи!';
+
 export const GREETING = [
-  '## 🎉 С Новым годом, «Золотая Орда»! 🎉',
+  `## 🎉 ${NEW_YEAR_GREETING_TITLE} 🎉`,
   '',
   '<:zo_fireworks:1587780027469271060> <:zo_tree:1587780010561900544> <:zo_gift:1587780015469363224> <:zo_2027:1587780022737830050> <:zo_fireworks:1587780027469271060>',
-  '',
-  'Пусть 2027 год принесёт победы в боях, надёжных соратников и много тёплых вечеров в кругу гильдии.',
-  '',
-  '🎅 Ждите отдельное новогоднее поздравление от **Лидера «Золотой Орды»**!',
-  '',
-  '<:zo_mandarin:1587780017662726276> <:zo_olivier:1587780020510785647> <:zo_santa_hat:1587780024709283983> <:christmas_pepe_yes:1587780029377683509>',
   '',
   '-# Золотая Орда • Нить Судьбы',
 ].join('\n');

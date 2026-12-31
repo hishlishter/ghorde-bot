@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  GREETING,
   NEW_YEAR_EPOCH,
+  NEW_YEAR_GREETING_TITLE,
   buildEditedComponents,
   findFirstTextContent,
   formatRemaining,
@@ -40,6 +42,12 @@ test('newyear-countdown: узнаёт уже отформатированный 
     renderCountdown(prepared.template, 3600000),
     '## Заголовок\n\n**До Нового года осталось:** 1 ч 00 мин 00 сек\n\nдалее',
   );
+});
+
+test('newyear-countdown: в конце таймера сообщение заменяется на «С Новым годом, товарищи!»', () => {
+  assert.equal(NEW_YEAR_GREETING_TITLE, 'С Новым годом, товарищи!');
+  assert.ok(GREETING.includes('С Новым годом, товарищи!'));
+  assert.ok(!/Лидера|поздравление/i.test(GREETING));
 });
 
 test('newyear-countdown: prepareCountdownTemplate без метки не падает', () => {
