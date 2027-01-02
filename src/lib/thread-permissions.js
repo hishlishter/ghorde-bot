@@ -30,26 +30,30 @@ export function applicationPermissionOverwrites({ applicantId, guestRoleId }) {
 }
 
 export async function applyApplicationPermissions(channel, options) {
-  for (const overwrite of applicationPermissionOverwrites(options)) {
-    const permissions = {
-      ...Object.fromEntries(
-        (overwrite.allow ?? []).map((flag) => [flagName(flag), true]),
-      ),
-      ...Object.fromEntries(
-        (overwrite.deny ?? []).map((flag) => [flagName(flag), false]),
-      ),
-    };
-    // Явно указываем тип: иначе discord.js пытается найти пользователя/роль в кэше
-    // и падает, если заявителя или роли там нет.
-    await channel.permissionOverwrites.edit(overwrite.id, permissions, {
-      type: overwrite.type,
-    });
-  }
+  await Promise.all(
+    applicationPermissionOverwrites(options).map(async (overwrite) => {
+      const permissions = {
+        ...Object.fromEntries(
+          (overwrite.allow ?? []).map((flag) => [flagName(flag), true]),
+        ),
+        ...Object.fromEntries(
+          (overwrite.deny ?? []).map((flag) => [flagName(flag), false]),
+        ),
+      };
+      // Явно указываем тип: иначе discord.js пытается найти пользователя/роль в кэше
+      // и падает, если заявителя или роли там нет.
+      await channel.permissionOverwrites.edit(overwrite.id, permissions, {
+        type: overwrite.type,
+      });
+    }),
+  );
 }
 
 export async function removeApplicationPermissions(client, application, logger) {
   try {
-    const channel = await client.channels.fetch(application.channelId);
+    const channel =
+      client.channels.cache?.get(application.channelId) ??
+      (await client.channels.fetch(application.channelId));
     await channel.permissionOverwrites.delete(application.applicantId);
   } catch (error) {
     logger.warn(

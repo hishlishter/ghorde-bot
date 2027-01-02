@@ -30,7 +30,9 @@ async function requireAdminChannel(interaction, config) {
 
 async function notifyApplicant(client, logger, application) {
   try {
-    const user = await client.users.fetch(application.userId);
+    const user =
+      client.users.cache?.get(application.userId) ??
+      (await client.users.fetch(application.userId));
     await user.send({
       content: buildNicknameDm(application),
       allowedMentions: { parse: [] },
@@ -45,13 +47,20 @@ async function notifyApplicant(client, logger, application) {
 
 async function refreshAdminMessage(client, logger, application) {
   try {
-    const channel = await client.channels.fetch(application.channelId);
-    const message = await channel.messages.fetch(application.messageId);
-    await message.edit({
+    const channel =
+      client.channels.cache?.get(application.channelId) ??
+      (await client.channels.fetch(application.channelId));
+    const payload = {
       embeds: [buildNicknameAdminEmbed(application)],
       components: buildNicknameAdminComponents(application),
       allowedMentions: { parse: [] },
-    });
+    };
+    if (typeof channel.messages?.edit === 'function') {
+      await channel.messages.edit(application.messageId, payload);
+    } else {
+      const message = await channel.messages.fetch(application.messageId);
+      await message.edit(payload);
+    }
   } catch (error) {
     logger.warn(
       { err: error, applicationId: application.id, messageId: application.messageId },
@@ -113,7 +122,10 @@ export async function handleNicknameRequestModal(interaction, ctx) {
     return;
   }
 
-  const adminChannel = await client.channels.fetch(config.nicknameAdminChannelId).catch(() => null);
+  const adminChannel = await Promise.resolve(
+    client.channels.cache?.get(config.nicknameAdminChannelId) ??
+      client.channels.fetch(config.nicknameAdminChannelId).catch(() => null),
+  );
   if (!adminChannel || (adminChannel.type !== ChannelType.GuildText && adminChannel.type !== ChannelType.GuildAnnouncement)) {
     await interaction.editReply({ content: '⚠️ Админ-канал заявок на ник не найден.' });
     return;
@@ -183,8 +195,12 @@ export async function handleNicknameAccept(interaction, ctx) {
   }
 
   try {
-    const guild = await client.guilds.fetch(application.guildId);
-    const member = await guild.members.fetch(application.userId);
+    const guild =
+      client.guilds.cache?.get(application.guildId) ??
+      (await client.guilds.fetch(application.guildId));
+    const member =
+      guild.members.cache?.get(application.userId) ??
+      (await guild.members.fetch(application.userId));
     await member.setNickname(
       application.newNick,
       `Смена игрового ника: ${application.oldNick} → ${application.newNick}`,
@@ -209,8 +225,10 @@ export async function handleNicknameAccept(interaction, ctx) {
       return { changed: true };
     });
 
-    await refreshAdminMessage(client, logger, updated);
-    await notifyApplicant(client, logger, updated);
+    await Promise.all([
+      refreshAdminMessage(client, logger, updated),
+      notifyApplicant(client, logger, updated),
+    ]);
     await interaction.editReply({
       content: `✅ **${updated.userName}** переименован: **${updated.oldNick} → ${updated.newNick}**. Пользователь уведомлён.`,
     });
@@ -242,8 +260,10 @@ export async function handleNicknameReject(interaction, ctx) {
       return { changed: true };
     });
 
-    await refreshAdminMessage(client, logger, application);
-    await notifyApplicant(client, logger, application);
+    await Promise.all([
+      refreshAdminMessage(client, logger, application),
+      notifyApplicant(client, logger, application),
+    ]);
     await interaction.editReply({ content: `❌ Заявка **${application.newNick}** отклонена.` });
   } catch (error) {
     logger.error({ err: error, applicationId }, 'Ошибка отклонения заявки на смену ника');

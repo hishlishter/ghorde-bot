@@ -134,23 +134,29 @@ async function createKpVoice(guild, config, role, group) {
 
 async function syncKpRoles(guild, role, group, logger) {
   const ids = new Set([group.ownerId, ...group.memberIds]);
-  for (const userId of ids) {
-    try {
-      const member = await guild.members.fetch(userId);
-      if (!member.roles.cache.has(role.id)) {
-        await member.roles.add(role, `Участник КП «${group.name}»`);
+  await Promise.all(
+    [...ids].map(async (userId) => {
+      try {
+        const member =
+          guild.members.cache?.get(userId) ?? (await guild.members.fetch(userId));
+        if (!member.roles.cache.has(role.id)) {
+          await member.roles.add(role, `Участник КП «${group.name}»`);
+        }
+      } catch (error) {
+        logger.warn({ err: error, userId, roleId: role.id }, 'Не удалось выдать роль КП');
       }
-    } catch (error) {
-      logger.warn({ err: error, userId, roleId: role.id }, 'Не удалось выдать роль КП');
-    }
-  }
+    }),
+  );
 }
 
 async function ensureKpAssets(client, config, group, logger) {
-  const guild = await client.guilds.fetch(config.guildId);
+  const guild =
+    client.guilds.cache?.get(config.guildId) ?? (await client.guilds.fetch(config.guildId));
   let role = group.roleId
-    ? await guild.roles.fetch(group.roleId).catch(() => null)
+    ? guild.roles.cache?.get(group.roleId) ??
+      (await guild.roles.fetch(group.roleId).catch(() => null))
     : null;
+  let roleCreated = false;
   if (!role) {
     role = await guild.roles.create({
       name: group.name,
@@ -160,42 +166,52 @@ async function ensureKpAssets(client, config, group, logger) {
       permissions: [],
       reason: `Роль КП «${group.name}»`,
     });
+    roleCreated = true;
   } else if (role.name !== group.name) {
     await role.setName(group.name, 'Переименование КП');
   }
 
   let voice = group.voiceChannelId
-    ? await guild.channels.fetch(group.voiceChannelId).catch(() => null)
+    ? guild.channels.cache?.get(group.voiceChannelId) ??
+      (await guild.channels.fetch(group.voiceChannelId).catch(() => null))
     : null;
+  let voiceCreated = false;
   if (!voice || voice.type !== ChannelType.GuildVoice) {
     voice = await createKpVoice(guild, config, role, group);
+    voiceCreated = true;
   } else if (voice.name !== group.name) {
     await voice.setName(group.name, 'Переименование КП');
   }
 
-  await voice.permissionOverwrites
-    .set([
-      {
-        id: guild.id,
-        deny: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect],
-      },
-      {
-        id: role.id,
-        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect],
-      },
-      {
-        id: guild.members.me.id,
-        allow: [
-          PermissionFlagsBits.ViewChannel,
-          PermissionFlagsBits.Connect,
-          PermissionFlagsBits.ManageChannels,
-          PermissionFlagsBits.MoveMembers,
-        ],
-      },
-    ])
-    .catch(() => {});
-
-  await syncKpRoles(guild, role, group, logger);
+  // Права на голосовой канал уже заданы при его создании. Если роль и канал
+  // существовали, их id не менялись — перезаписывать права не нужно.
+  const needsOverwriteSync = roleCreated && !voiceCreated;
+  await Promise.all([
+    syncKpRoles(guild, role, group, logger),
+    needsOverwriteSync
+      ? voice.permissionOverwrites
+          .set([
+            {
+              id: guild.id,
+              deny: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect],
+            },
+            {
+              id: role.id,
+              allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect],
+            },
+            {
+              id: guild.members.me.id,
+              allow: [
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.Connect,
+                PermissionFlagsBits.ManageChannels,
+                PermissionFlagsBits.MoveMembers,
+              ],
+            },
+          ])
+          .catch(() => {})
+      : Promise.resolve(),
+  ]);
   return { role, voice };
 }
 
@@ -740,14 +756,18 @@ export async function handleKpEditModal(interaction, ctx) {
     const nextGroup = { ...group, name, memberIds };
     const assets = await ensureKpAssets(client, config, nextGroup, logger);
     const removed = group.memberIds.filter((id) => !memberIds.includes(id));
-    for (const userId of removed) {
-      try {
-        const member = await assets.role.guild.members.fetch(userId);
-        await member.roles.remove(assets.role, `Исключён из КП «${name}»`);
-      } catch (error) {
-        logger.warn({ err: error, userId, roleId: assets.role.id }, 'Не удалось снять роль КП');
-      }
-    }
+    await Promise.all(
+      removed.map(async (userId) => {
+        try {
+          const member =
+            assets.role.guild.members.cache?.get(userId) ??
+            (await assets.role.guild.members.fetch(userId));
+          await member.roles.remove(assets.role, `Исключён из КП «${name}»`);
+        } catch (error) {
+          logger.warn({ err: error, userId, roleId: assets.role.id }, 'Не удалось снять роль КП');
+        }
+      }),
+    );
 
     const { group: updated } = await kpStore.updateGroup(groupId, (draft, groups) => {
       const caught = findMembershipConflicts(groups, memberIds, groupId);
@@ -765,13 +785,20 @@ export async function handleKpEditModal(interaction, ctx) {
       return { changed: true };
     });
 
-    const channel = await client.channels.fetch(updated.channelId);
-    const message = await channel.messages.fetch(updated.messageId);
-    await message.edit({
+    const channel =
+      client.channels.cache?.get(updated.channelId) ??
+      (await client.channels.fetch(updated.channelId));
+    const messagePayload = {
       embeds: [buildKpEmbed(updated)],
       components: buildKpComponents(updated),
       allowedMentions: { parse: [] },
-    });
+    };
+    if (typeof channel.messages?.edit === 'function') {
+      await channel.messages.edit(updated.messageId, messagePayload);
+    } else {
+      const message = await channel.messages.fetch(updated.messageId);
+      await message.edit(messagePayload);
+    }
 
     await interaction.editReply(personalPayload(updated, interaction));
   } catch (error) {

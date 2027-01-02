@@ -13,7 +13,9 @@ export function refreshMemberCache(client, config, logger) {
 
   const run = Promise.resolve()
     .then(async () => {
-      const guild = await client.guilds.fetch(config.guildId);
+      const guild = await Promise.resolve(
+        client.guilds.cache?.get(config.guildId) ?? client.guilds.fetch(config.guildId),
+      );
       await guild.members.fetch({ force: true });
     })
     .catch((error) => {
@@ -31,7 +33,9 @@ export function refreshMemberCache(client, config, logger) {
  * (например, сразу после запуска), дожидается одного обновления.
  */
 export async function getGuildWithMemberCache(client, config, logger) {
-  const guild = await client.guilds.fetch(config.guildId);
+  const guild = await Promise.resolve(
+    client.guilds.cache?.get(config.guildId) ?? client.guilds.fetch(config.guildId),
+  );
   if (guild.members.cache.size === 0) {
     await refreshMemberCache(client, config, logger);
   }

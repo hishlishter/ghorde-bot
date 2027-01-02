@@ -395,8 +395,13 @@ async function finalizeApplication(interaction, ctx, draft) {
   try {
     validateAnswers(draft.answers);
 
-    const file = await downloadScreenshot(draft.screenshot);
-    const channel = await client.channels.fetch(config.applicationsChannelId);
+    const [file, channel] = await Promise.all([
+      downloadScreenshot(draft.screenshot),
+      Promise.resolve(
+        client.channels.cache?.get(config.applicationsChannelId) ??
+          client.channels.fetch(config.applicationsChannelId),
+      ),
+    ]);
     if (channel?.type !== ChannelType.GuildForum) {
       throw new Error('Канал заявок не найден или не является форумом.');
     }
@@ -431,14 +436,15 @@ async function finalizeApplication(interaction, ctx, draft) {
     };
 
     thread = await createForumPost(channel, application, config, file, logger);
-    await applyApplicationPermissions(channel, {
-      applicantId: application.applicantId,
-      guestRoleId: config.guestRoleId,
-    });
-    const starter = await thread.fetchStarterMessage().catch(() => null);
+    const [starter] = await Promise.all([
+      thread.fetchStarterMessage().catch(() => null),
+      applyApplicationPermissions(channel, {
+        applicantId: application.applicantId,
+        guestRoleId: config.guestRoleId,
+      }),
+      thread.send(buildApplicationDetailsPayload(application)),
+    ]);
     const starterId = starter?.id ?? thread.id;
-
-    await thread.send(buildApplicationDetailsPayload(application));
 
     application = await createBotApplication(store, {
       id,

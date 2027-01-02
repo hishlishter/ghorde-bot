@@ -55,7 +55,10 @@ async function loadReport(interaction, ctx, sourceMessageId) {
 
 async function loadReportEmojis(ctx) {
   try {
-    const guild = await ctx.client.guilds.fetch(ctx.config.guildId);
+    const guild = await Promise.resolve(
+      ctx.client.guilds.cache?.get(ctx.config.guildId) ??
+        ctx.client.guilds.fetch(ctx.config.guildId),
+    );
     const find = (name) => guild.emojis.cache.find((emoji) => emoji.name === name)?.toString();
     return {
       redCape: find('RedCape') ?? '🎽',
@@ -74,13 +77,15 @@ async function loadNameResolver(ctx) {
 async function replyList(interaction, ctx, sourceMessageId, kind) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   try {
-    const report = await loadReport(interaction, ctx, sourceMessageId);
+    const [report, emoji, resolveName] = await Promise.all([
+      loadReport(interaction, ctx, sourceMessageId),
+      loadReportEmojis(ctx),
+      loadNameResolver(ctx),
+    ]);
     if (!report) {
       await interaction.editReply({ content: STATS_UNAVAILABLE_MESSAGE });
       return;
     }
-    const emoji = await loadReportEmojis(ctx);
-    const resolveName = await loadNameResolver(ctx);
     const text =
       kind === 'candidates'
         ? `Всего: **${report.candidates.length}**\n\n${buildCandidatesText(report, emoji, resolveName)}`

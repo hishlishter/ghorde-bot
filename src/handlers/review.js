@@ -20,6 +20,18 @@ const DM_TEXT = {
   rejected: 'Ваша заявка на вступление отклонена. Спасибо за интерес.',
 };
 
+function getCachedGuild(client, guildId) {
+  return client.guilds.cache?.get(guildId) ?? client.guilds.fetch(guildId);
+}
+
+function fetchGuildMember(guild, userId) {
+  return guild.members.cache?.get(userId) ?? guild.members.fetch(userId);
+}
+
+function fetchGuildRole(guild, roleId) {
+  return guild.roles.cache?.get(roleId) ?? guild.roles.fetch(roleId);
+}
+
 function isReviewer(interaction, config) {
   if (interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return true;
   if (config.reviewerRoleId && interaction.member?.roles?.cache?.has(config.reviewerRoleId)) {
@@ -158,9 +170,11 @@ export async function handleReviewConfirm(interaction, ctx) {
     }
 
     if (decision === 'accepted') {
-      const guild = await client.guilds.fetch(config.guildId);
-      const member = await guild.members.fetch(current.applicantId);
-      const role = await guild.roles.fetch(config.memberRoleId);
+      const guild = await getCachedGuild(client, config.guildId);
+      const [member, role] = await Promise.all([
+        fetchGuildMember(guild, current.applicantId),
+        fetchGuildRole(guild, config.memberRoleId),
+      ]);
       const me = guild.members.me ?? (await guild.members.fetchMe());
       acceptedMember = member;
 
@@ -184,14 +198,16 @@ export async function handleReviewConfirm(interaction, ctx) {
         roleGranted = true;
       }
 
-      const rolesToRemove = new Set(
-        [config.pendingRoleId, config.guestRoleId].filter(
-          (roleId) => roleId && member.roles.cache.has(roleId),
+      const rolesToRemove = [
+        ...new Set(
+          [config.pendingRoleId, config.guestRoleId].filter(
+            (roleId) => roleId && member.roles.cache.has(roleId),
+          ),
         ),
-      );
-      for (const roleId of rolesToRemove) {
+      ];
+      if (rolesToRemove.length > 0) {
         await member.roles
-          .remove(roleId, 'Заявка принята')
+          .remove(rolesToRemove, 'Заявка принята')
           .catch((error) => logger.warn({ err: error }, 'Не удалось снять роль при принятии'));
       }
     }
@@ -206,8 +222,12 @@ export async function handleReviewConfirm(interaction, ctx) {
     } catch (error) {
       if (roleGranted) {
         try {
-          const guild = await client.guilds.fetch(config.guildId);
-          const member = await guild.members.fetch(current.applicantId);
+          const member =
+            acceptedMember ??
+            (await fetchGuildMember(
+              await getCachedGuild(client, config.guildId),
+              current.applicantId,
+            ));
           await member.roles.remove(config.memberRoleId, 'Не удалось сохранить решение по заявке');
         } catch (rollbackError) {
           logger.error(
@@ -221,67 +241,89 @@ export async function handleReviewConfirm(interaction, ctx) {
 
     const warnings = [];
 
-    if (
-      config.setNicknameOnAccept &&
-      decided.status === 'accepted' &&
-      acceptedMember &&
-      decided.answers?.characterName
-    ) {
+    const nicknameTask = (async () => {
+      if (
+        !(
+          config.setNicknameOnAccept &&
+          decided.status === 'accepted' &&
+          acceptedMember &&
+          decided.answers?.characterName
+        )
+      ) {
+        return null;
+      }
       const nickname = String(decided.answers.characterName)
         .replace(/[\r\n\u0000-\u001f\u007f]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 32);
-
-      if (nickname) {
-        const guild = await client.guilds.fetch(config.guildId);
-        if (guild.ownerId === acceptedMember.id) {
-          warnings.push('Ник владельца сервера изменить нельзя.');
-        } else {
-          try {
-            await acceptedMember.setNickname(
-              nickname,
-              `Заявка ${decided.id} принята администратором ${interaction.user.id}`,
-            );
-          } catch (error) {
-            logger.warn({ err: error, applicationId }, 'Не удалось изменить ник участника');
-            warnings.push('Заявка принята, но ник изменить не удалось.');
-          }
-        }
+      if (!nickname) return null;
+      const guild = await getCachedGuild(client, config.guildId);
+      if (guild.ownerId === acceptedMember.id) {
+        return 'Ник владельца сервера изменить нельзя.';
       }
-    }
+      try {
+        await acceptedMember.setNickname(
+          nickname,
+          `Заявка ${decided.id} принята администратором ${interaction.user.id}`,
+        );
+        return null;
+      } catch (error) {
+        logger.warn({ err: error, applicationId }, 'Не удалось изменить ник участника');
+        return 'Заявка принята, но ник изменить не удалось.';
+      }
+    })();
 
-    const tagId = decided.status === 'accepted' ? config.tagAcceptedId : config.tagRejectedId;
-    await removeApplicationPermissions(client, decided, logger);
-    const thread = await client.channels.fetch(decided.threadId).catch(() => null);
-    if (thread?.isThread()) {
-      const tagChanged = await setApplicationTag(
-        thread,
-        tagId,
-        logger,
-        decided.status === 'accepted' ? 'Заявка принята' : 'Заявка отклонена',
+    const permissionsTask = removeApplicationPermissions(client, decided, logger);
+
+    const threadTask = (async () => {
+      const thread =
+        client.channels.cache?.get(decided.threadId) ??
+        (await client.channels.fetch(decided.threadId).catch(() => null));
+      const threadWarnings = [];
+      if (thread?.isThread()) {
+        const tagId = decided.status === 'accepted' ? config.tagAcceptedId : config.tagRejectedId;
+        const tagChanged = await setApplicationTag(
+          thread,
+          tagId,
+          logger,
+          decided.status === 'accepted' ? 'Заявка принята' : 'Заявка отклонена',
+        );
+        if (!tagChanged) threadWarnings.push('Не удалось сменить тег заявки.');
+      } else {
+        threadWarnings.push('Публикация заявки не найдена.');
+      }
+      threadWarnings.push(
+        ...(await closeApplicationThread(client, decided, logger, {
+          quorum: config.voteQuorum,
+          thread,
+        })),
       );
-      if (!tagChanged) warnings.push('Не удалось сменить тег заявки.');
-    } else {
-      warnings.push('Публикация заявки не найдена.');
-    }
+      return threadWarnings;
+    })();
 
-    warnings.push(
-      ...(await closeApplicationThread(client, decided, logger, {
-        quorum: config.voteQuorum,
-      })),
-    );
-
-    const dmSent = await notifyApplicant(
+    const dmTask = notifyApplicant(
       client,
       decided,
       DM_TEXT[decided.status] ?? DM_TEXT.rejected,
       logger,
-    );
-    if (!dmSent) warnings.push('Не удалось отправить личное сообщение заявителю.');
+    ).then((sent) => (sent ? null : 'Не удалось отправить личное сообщение заявителю.'));
 
-    const logged = await sendLog(client, config, decided, interaction.user.id, logger);
-    if (!logged) warnings.push('Не удалось записать решение в лог-канал.');
+    const logTask = sendLog(client, config, decided, interaction.user.id, logger).then((logged) =>
+      logged ? null : 'Не удалось записать решение в лог-канал.',
+    );
+
+    const [nicknameWarning, , threadWarnings, dmWarning, logWarning] = await Promise.all([
+      nicknameTask,
+      permissionsTask,
+      threadTask,
+      dmTask,
+      logTask,
+    ]);
+    if (nicknameWarning) warnings.push(nicknameWarning);
+    warnings.push(...threadWarnings);
+    if (dmWarning) warnings.push(dmWarning);
+    if (logWarning) warnings.push(logWarning);
 
     const summary =
       decided.status === 'accepted'
@@ -322,7 +364,9 @@ export async function handleReviewConfirm(interaction, ctx) {
 async function sendLog(client, config, application, adminId, logger) {
   if (!config.logChannelId) return true;
   try {
-    const channel = await client.channels.fetch(config.logChannelId);
+    const channel =
+      client.channels.cache?.get(config.logChannelId) ??
+      (await client.channels.fetch(config.logChannelId));
     if (!channel?.isTextBased()) return false;
     await channel.send({
       embeds: [

@@ -47,7 +47,10 @@ export async function handleSayCommand(interaction, ctx) {
   }
 
   const targetOption = interaction.options.getChannel('channel', true);
-  const target = await client.channels.fetch(targetOption.id).catch(() => null);
+  const target = await Promise.resolve(
+    client.channels.cache?.get(targetOption.id) ??
+      client.channels.fetch(targetOption.id).catch(() => null),
+  );
   if (!target?.isTextBased() || !target.isSendable?.()) {
     await interaction.editReply({ content: '⚠️ Выбранный канал не подходит для отправки.' });
     return;
@@ -80,16 +83,24 @@ export async function handleSayCommand(interaction, ctx) {
     const link = `https://discord.com/channels/${config.guildId}/${target.id}/${message.id}`;
     await interaction.editReply({ content: `✅ Сообщение отправлено: ${link}` });
 
+    // Запись в лог-канал не должна задерживать ответ на команду.
     if (config.logChannelId) {
-      const logChannel = await client.channels.fetch(config.logChannelId).catch(() => null);
-      if (logChannel?.isTextBased()) {
-        await logChannel
-          .send({
-            content: `📨 **${interaction.user.tag}** отправил сообщение в <#${target.id}>: ${link}`,
-            allowedMentions: { parse: [] },
-          })
-          .catch(() => {});
-      }
+      void (async () => {
+        try {
+          const logChannel = await Promise.resolve(
+            client.channels.cache?.get(config.logChannelId) ??
+              client.channels.fetch(config.logChannelId).catch(() => null),
+          );
+          if (logChannel?.isTextBased()) {
+            await logChannel.send({
+              content: `📨 **${interaction.user.tag}** отправил сообщение в <#${target.id}>: ${link}`,
+              allowedMentions: { parse: [] },
+            });
+          }
+        } catch {
+          // Ошибка логирования не влияет на отправку сообщения.
+        }
+      })();
     }
   } catch (error) {
     logger.error({ err: error, channelId: target.id }, 'Не удалось отправить сообщение через /say');
